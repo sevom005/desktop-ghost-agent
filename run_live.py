@@ -2,7 +2,7 @@
 Desktop Ghost Live Agent v2 — Terminal Launcher
 ================================================
 Single entry point to launch the real-time voice-driven desktop copilot
-powered by gemini-3.8-live.
+powered by gemini-4-live.
 
 Usage:
     python run_live.py
@@ -55,12 +55,17 @@ def print_banner():
     RESET = "\033[0m"
     BOLD = "\033[1m"
 
+    voice_name = os.getenv("GHOST_VOICE", "Puck")
+    thinking_env = os.getenv("GHOST_THINKING_LEVEL", "off").strip().upper()
+    proactive_env = os.getenv("GHOST_PROACTIVE_VIDEO", "true").strip().lower() in ("1", "true", "yes", "on")
+    proactive_tag = "Proactive Video ON" if proactive_env else "Proactive Video OFF"
+
     print(f"""
 {ORANGE}{BOLD}   ╭──────────────────────────────────────────────╮
    │   ✦ GHOST    Desktop Live Voice Copilot      │
    │  ( ✦ _ ✦ )   for Shvan • Always Listening    │
    ╰──────────────────────────────────────────────╯{RESET}
-   {DIM}•{RESET} {WHITE}{BOLD}Engine:{RESET}   {CYAN}gemini-3.8-live{RESET} {DIM}(Zero Latency Voice){RESET}  {DIM}•{RESET} {WHITE}{BOLD}Voice:{RESET} {PEACH}Puck{RESET}
+   {DIM}•{RESET} {WHITE}{BOLD}Engine:{RESET}   {CYAN}gemini-4-live{RESET} {DIM}(Thinking: {thinking_env} | {proactive_tag}){RESET}  {DIM}•{RESET} {WHITE}{BOLD}Voice:{RESET} {PEACH}{voice_name}{RESET}
    {DIM}•{RESET} {WHITE}{BOLD}Memory:{RESET}   {GREEN}Stanford Generative Agents + Mem0 (Subconscious Active){RESET}
    {DIM}•{RESET} {WHITE}{BOLD}Audio:{RESET}    {DIM}Mic: {mic_info} | Speaker: {spk_info}{RESET}
    {DIM}•{RESET} {WHITE}{BOLD}Safety:{RESET}   {DIM}Move cursor to top-left (0,0) or Ctrl+C to abort{RESET}

@@ -1,7 +1,7 @@
 """
 Desktop Ghost Live Agent v2 — Tool Registry
 ============================================
-Defines all FunctionDeclarations exposed to gemini-3.8-live and handles
+Defines all FunctionDeclarations exposed to gemini-4-live and handles
 non-blocking dispatching to actuator.py and skills playbooks.
 
 Design decisions:
@@ -32,7 +32,7 @@ from memory.ghost_memory import get_ghost_memory
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# 1. FUNCTION DECLARATIONS (What Gemini 3.8 Live Can Call)
+# 1. FUNCTION DECLARATIONS (What Gemini 4 Live Can Call)
 # ─────────────────────────────────────────────────────────────────────────────
 
 open_app_decl = types.FunctionDeclaration(

@@ -1,7 +1,7 @@
 """
 Desktop Ghost Live Agent v2 — Screen Streamer
 ==============================================
-Broadcasts periodic JPEG frames of your desktop into the gemini-3.8-live
+Broadcasts periodic JPEG frames of your desktop into the gemini-4-live
 WebSocket session so the model always knows what is on screen.
 
 Design decisions:
@@ -41,7 +41,7 @@ from google.genai import types
 
 class ScreenStreamer:
     """
-    Sends periodic desktop JPEG frames into an active gemini-3.8-live session.
+    Sends periodic desktop JPEG frames into an active gemini-4-live session.
 
     Usage (inside live_bridge):
         streamer = ScreenStreamer(session, fps=1)
@@ -63,20 +63,24 @@ class ScreenStreamer:
     # JPEG quality: ambient stream uses 65, precision on-demand uses 88 (native crispness)
     STREAM_QUALITY    = 65
     PRECISION_QUALITY = 88
-    HEARTBEAT_SEC     = 6.0   # Send refresh frame every 6s even when static
+    HEARTBEAT_SEC           = 6.0   # Send refresh frame every 6s even when static
+    PROACTIVE_HEARTBEAT_SEC = 10.0  # Longer heartbeat when Proactive Video is enabled
 
     # Pillar 5 Upgrade 2: Motion-adaptive streaming intervals
     STATIC_INTERVAL   = 5.0   # 0.2 FPS when nothing is moving on screen
     ACTIVE_INTERVAL   = 1.0   # 1.0 FPS during voice-triggered burst
     BURST_DURATION    = 10.0  # Seconds to stay at 1 FPS after voice trigger
 
-    def __init__(self, session, fps: int = 1):
+    def __init__(self, session, fps: int = 1, proactive_mode: bool = False):
         """
-        :param session: Active gemini-3.8-live AsyncSession from live_bridge.
+        :param session: Active gemini-4-live AsyncSession from live_bridge.
         :param fps: Frames per second to stream. 1 is recommended.
+        :param proactive_mode: When True, uses a conservative static heartbeat to avoid unnecessary proactive turns.
         """
         self._session        = session
         self._interval       = 1.0 / max(1, min(fps, 5))   # Clamp 1–5 FPS
+        self._proactive_mode = proactive_mode
+        self._heartbeat_sec  = self.PROACTIVE_HEARTBEAT_SEC if proactive_mode else self.HEARTBEAT_SEC
         self._running        = False
         self._paused         = False
         self._speech_active  = False
@@ -183,7 +187,7 @@ class ScreenStreamer:
 
         try:
             now = time.monotonic()
-            is_heartbeat = (now - self._last_send_time >= self.HEARTBEAT_SEC)
+            is_heartbeat = (now - self._last_send_time >= self._heartbeat_sec)
             should_force_encode = force or is_heartbeat or (self._last_thumb is None)
 
             # Capture in executor — MSS is synchronous and takes ~20ms

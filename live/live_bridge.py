@@ -2,7 +2,7 @@
 Desktop Ghost Live Agent v2 — Live Bridge
 ==========================================
 The central brain. Manages the persistent bidirectional WebSocket connection to
-gemini-3.8-live, orchestrating:
+gemini-4-live, orchestrating:
   - Real-time audio streaming (16kHz in, 24kHz out via AudioIO)
   - 1 FPS screen frame broadcasting (via ScreenStreamer)
   - Non-blocking asynchronous tool execution (via ToolRegistry)
@@ -99,7 +99,40 @@ CORE BEHAVIORS:
      * If Shvan says "Notepad plus plus", "Notepad plus", or "notepad++", he is referring to Notepad++.
      * If Shvan says "vs code" or "v s code", he is referring to Visual Studio Code.
    - Always map these acoustic variations immediately to their true system entities without asking him to repeat himself.
+11. PROACTIVE VIDEO OBSERVATION:
+   - You receive periodic desktop frames continuously. Stay silent during routine work, cursor movement, or normal window switching.
+   - Only speak up unprompted when you spot a clear error message, urgent notification/alert, or an important visual cue relevant to what Shvan is actively doing. Keep unprompted comments to 1 short sentence.
 """.strip()
+
+
+GEMINI_LIVE_MODEL = "gemini-4-live"
+
+
+def is_proactive_video_enabled() -> bool:
+    """Returns True when GHOST_PROACTIVE_VIDEO is enabled in environment."""
+    return os.getenv("GHOST_PROACTIVE_VIDEO", "true").strip().lower() in ("1", "true", "yes", "on")
+
+
+def resolve_thinking_config(thinking_level_env: str):
+    """
+    Maps GHOST_THINKING_LEVEL to (ThinkingConfig | None, label, is_deep_thinking).
+    Deep thinking (LOW/MEDIUM/HIGH) enables background reasoning and requires
+    omitting FunctionResponse.scheduling.
+    """
+    level = (thinking_level_env or "off").strip().lower()
+    if level in ("low", "medium", "high"):
+        return (
+            types.ThinkingConfig(thinking_level=getattr(types.ThinkingLevel, level.upper())),
+            f"Background Reasoning: {level.upper()}",
+            True,
+        )
+    if level == "minimal":
+        return (
+            types.ThinkingConfig(thinking_level=types.ThinkingLevel.MINIMAL),
+            "Instant (MINIMAL)",
+            False,
+        )
+    return None, "Instant / Default", False
 
 
 _ACTIVE_BRIDGE: Optional["LiveBridge"] = None
@@ -112,7 +145,7 @@ def get_active_live_bridge() -> Optional["LiveBridge"]:
 
 class LiveBridge:
     """
-    Manages the lifecycle of an interactive gemini-3.8-live session.
+    Manages the lifecycle of an interactive gemini-4-live session.
 
     Usage:
         bridge = LiveBridge(on_standby=lambda: print("Sleeping..."))
@@ -133,6 +166,8 @@ class LiveBridge:
         self._stop_event: Optional[asyncio.Event] = None
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._session = None  # Pillar 5 Upgrade 3: active Live session reference for milestone injection
+        self._is_deep_thinking: bool = False
+        self._proactive_video: bool = is_proactive_video_enabled()
         self.audio_io: Optional[AudioIO] = None
         self.screen_streamer: Optional[ScreenStreamer] = None
         self.should_sleep = False
@@ -262,6 +297,86 @@ class LiveBridge:
         except Exception as e:
             print(f"[MEMORY PIN] Warning: milestone injection failed — {e}")
 
+    def _build_system_instruction(self) -> str:
+        """Builds the full system instruction including fresh unified memory and skills catalog."""
+        _unified_mem = get_unified_memory()
+        _unified_mem._ghost_memory.load()
+        _memory_context = _unified_mem.get_system_context_block(max_tokens=1200)
+        _skills_catalog = skill_loader.get_skills_catalog_prompt()
+        _full_instruction = SYSTEM_INSTRUCTION + "\n\n" + _memory_context
+        if _skills_catalog:
+            _full_instruction += "\n\n" + _skills_catalog
+        return _full_instruction
+
+    def _build_live_config(
+        self,
+        voice_name: str,
+        thinking_cfg: Optional[types.ThinkingConfig],
+        proactive_video: bool,
+        api_version: str,
+        full_instruction: Optional[str] = None,
+    ) -> types.LiveConnectConfig:
+        """Builds LiveConnectConfig for gemini-4-live."""
+        instruction_text = full_instruction if full_instruction is not None else self._build_system_instruction()
+        proactivity_cfg = (
+            types.ProactivityConfig(proactive_audio=True, proactive_video=True)
+            if proactive_video
+            else types.ProactivityConfig(proactive_audio=True)
+        )
+        connect_kwargs = dict(
+            response_modalities=[types.Modality.AUDIO],
+            speech_config=types.SpeechConfig(
+                voice_config=types.VoiceConfig(
+                    prebuilt_voice_config=types.PrebuiltVoiceConfig(
+                        voice_name=voice_name
+                    )
+                )
+            ),
+            system_instruction=types.Content(parts=[types.Part(text=instruction_text)]),
+            tools=get_live_tools(),
+            output_audio_transcription=types.AudioTranscriptionConfig(),
+            input_audio_transcription=types.AudioTranscriptionConfig(),
+            session_resumption=(
+                types.SessionResumptionConfig(handle=self._resumption_handle)
+                if self._resumption_handle
+                else types.SessionResumptionConfig()
+            ),
+            proactivity=proactivity_cfg,
+            realtime_input_config=types.RealtimeInputConfig(
+                turn_coverage=types.TurnCoverage.TURN_INCLUDES_AUDIO_ACTIVITY_AND_ALL_VIDEO
+            ),
+            # Trap #5 fix: SlidingWindow inside ContextWindowCompressionConfig
+            context_window_compression=types.ContextWindowCompressionConfig(
+                trigger_tokens=100_000,
+                sliding_window=types.SlidingWindow(target_tokens=50_000)
+            ),
+            http_options=types.HttpOptions(api_version=api_version),
+        )
+        if thinking_cfg is not None:
+            connect_kwargs["thinking_config"] = thinking_cfg
+        return types.LiveConnectConfig(**connect_kwargs)
+
+    async def update_session_context(self, system_instruction=None, tools=None) -> bool:
+        """
+        Pushes a mid-session instruction and/or tool update via send_context_update
+        without tearing down the active gemini-4-live WebSocket.
+        """
+        if not self._session:
+            return False
+        kwargs = {}
+        if system_instruction is not None:
+            kwargs["system_instruction"] = system_instruction
+        if tools is not None:
+            kwargs["tools"] = tools
+        if not kwargs:
+            return False
+        try:
+            await self._session.send_context_update(**kwargs)
+            return True
+        except Exception as e:
+            print(f"[LIVE BRIDGE] Warning: send_context_update failed — {e}")
+            return False
+
     def _check_rolling_reflection(self) -> None:
         """
         Argon Fix #1, #2, #3: Checks if unreflected turns exceed threshold (30).
@@ -324,7 +439,7 @@ class LiveBridge:
 
     async def run(self) -> None:
         """
-        Connects to gemini-3.8-live and coordinates bidirectional audio, vision, and tools.
+        Connects to gemini-4-live and coordinates bidirectional audio, vision, and tools.
         Automatically resumes and reconnects across 1006 / network drops.
         Runs until sleep tool is called, fatal error occurs, or request_stop() is invoked.
         """
@@ -337,26 +452,22 @@ class LiveBridge:
         if self.on_status:
             self.on_status("connecting")
 
-        # Resolve thinking model and level from environment
-        thinking_level_env = os.getenv("GHOST_THINKING_LEVEL", "off").strip().lower()
-        if thinking_level_env in ("low", "medium", "high"):
-            active_model = "gemini-3.8-live-extended-thinking"
-            thinking_cfg = types.ThinkingConfig(thinking_level=thinking_level_env)
-            thinking_label = f"Extended Thinking: {thinking_level_env.upper()}"
-        else:
-            active_model = "gemini-3.8-live"
-            thinking_cfg = None
-            thinking_label = "Instant / Zero Delay"
-
+        # Resolve unified gemini-4-live thinking and proactivity settings from environment
+        active_model = GEMINI_LIVE_MODEL
+        thinking_level_env = os.getenv("GHOST_THINKING_LEVEL", "off")
+        thinking_cfg, thinking_label, self._is_deep_thinking = resolve_thinking_config(thinking_level_env)
+        self._proactive_video = is_proactive_video_enabled()
+        api_version = os.getenv("GHOST_LIVE_API_VERSION", "v1beta").strip() or "v1beta"
         voice_name = os.getenv("GHOST_VOICE", "Puck")
+        proactive_label = "ON" if self._proactive_video else "OFF"
 
-        print(f"  \033[38;2;234;88;12m✦\033[0m Model: \033[1m{active_model}\033[0m ({thinking_label}) • Voice: \033[1m{voice_name}\033[0m")
+        print(f"  \033[38;2;234;88;12m✦\033[0m Model: \033[1m{active_model}\033[0m ({thinking_label}) • Voice: \033[1m{voice_name}\033[0m • Proactive Video: \033[1m{proactive_label}\033[0m")
 
         # 1. Initialize Audio I/O OUTSIDE reconnect loop to avoid Windows driver churn
         self.audio_io = AudioIO()
         await self.audio_io.start()
 
-        client = genai.Client(http_options={"api_version": "v1alpha"})
+        client = genai.Client(http_options={"api_version": api_version})
 
         try:
             while self._running and not self._stop_event.is_set():
@@ -364,47 +475,13 @@ class LiveBridge:
                 # Drain stale microphone buffer before connecting
                 self.audio_io.drain_mic()
 
-                # 2. Build Live Session Configuration
-                resumption_cfg = (
-                    types.SessionResumptionConfig(handle=self._resumption_handle)
-                    if self._resumption_handle
-                    else types.SessionResumptionConfig()
+                # 2. Build Live Session Configuration (fresh unified memory on every connect/reconnect)
+                config = self._build_live_config(
+                    voice_name=voice_name,
+                    thinking_cfg=thinking_cfg,
+                    proactive_video=self._proactive_video,
+                    api_version=api_version,
                 )
-
-                # Pillar 4: Load unified memory fresh on every connect/reconnect with token budgeting
-                _unified_mem = get_unified_memory()
-                _unified_mem._ghost_memory.load()
-                _memory_context = _unified_mem.get_system_context_block(max_tokens=1200)
-                _skills_catalog = skill_loader.get_skills_catalog_prompt()
-                _full_instruction = SYSTEM_INSTRUCTION + "\n\n" + _memory_context
-                if _skills_catalog:
-                    _full_instruction += "\n\n" + _skills_catalog
-
-                connect_kwargs = dict(
-                    response_modalities=[types.Modality.AUDIO],
-                    speech_config=types.SpeechConfig(
-                        voice_config=types.VoiceConfig(
-                            prebuilt_voice_config=types.PrebuiltVoiceConfig(
-                                voice_name=voice_name
-                            )
-                        )
-                    ),
-                    system_instruction=types.Content(parts=[types.Part(text=_full_instruction)]),
-                    tools=get_live_tools(),
-                    output_audio_transcription=types.AudioTranscriptionConfig(),
-                    input_audio_transcription=types.AudioTranscriptionConfig(),
-                    session_resumption=resumption_cfg,
-                    # Trap #5 fix: SlidingWindow inside ContextWindowCompressionConfig
-                    context_window_compression=types.ContextWindowCompressionConfig(
-                        trigger_tokens=100_000,
-                        sliding_window=types.SlidingWindow(target_tokens=50_000)
-                    )
-                )
-                if thinking_cfg is not None:
-                    connect_kwargs["thinking_config"] = thinking_cfg
-                connect_kwargs["http_options"] = types.HttpOptions(api_version="v1alpha")
-
-                config = types.LiveConnectConfig(**connect_kwargs)
 
                 try:
                     if self._resumption_handle:
@@ -421,7 +498,9 @@ class LiveBridge:
 
                         # 3. Initialize or update Screen Streamer
                         if self.screen_streamer is None:
-                            self.screen_streamer = ScreenStreamer(session, fps=1)
+                            self.screen_streamer = ScreenStreamer(
+                                session, fps=1, proactive_mode=self._proactive_video
+                            )
                         else:
                             self.screen_streamer.set_session(session)
 
@@ -666,19 +745,26 @@ class LiveBridge:
                             if text:
                                 self._append_ghost_speech(text)
 
-                        if getattr(content, "turn_complete", False):
+                        # Check interaction status on server_content (and fallback on response)
+                        status = getattr(content, "interaction_status", None)
+                        if status is None:
+                            status = getattr(response, "interaction_status", None)
+                        status_name = str(status).upper() if status is not None else ""
+                        is_in_progress = status_name.endswith("IN_PROGRESS")
+                        is_idle = status_name.endswith("IDLE")
+
+                        if (getattr(content, "turn_complete", False) and not is_in_progress) or is_idle:
                             self._close_user_speech()
                             self._close_ghost_speech()
                             if self.audio_io:
                                 self.audio_io.mark_turn_complete()
-
-                    # Check interaction status (extended thinking: IDLE signals thinking & tools finished)
-                    status = getattr(response, "interaction_status", None)
-                    if status and str(status).upper().endswith("IDLE"):
-                        self._close_user_speech()
-                        self._close_ghost_speech()
-                        if self.audio_io:
-                            self.audio_io.mark_turn_complete()
+                    else:
+                        status = getattr(response, "interaction_status", None)
+                        if status and str(status).upper().endswith("IDLE"):
+                            self._close_user_speech()
+                            self._close_ghost_speech()
+                            if self.audio_io:
+                                self.audio_io.mark_turn_complete()
 
                     # 3. Process tool calls
                     tool_call = response.tool_call
@@ -753,12 +839,14 @@ class LiveBridge:
                 else types.FunctionResponseScheduling.WHEN_IDLE
             )
             try:
-                fn_response = types.FunctionResponse(
+                fn_kwargs = dict(
                     id=call_id,
                     name=call_name,
                     response={"output": str(result)},
-                    scheduling=scheduling
                 )
+                if not self._is_deep_thinking:
+                    fn_kwargs["scheduling"] = scheduling
+                fn_response = types.FunctionResponse(**fn_kwargs)
                 await session.send_tool_response(function_responses=[fn_response])
             except Exception as e:
                 print(f"[TOOL RESPONSE ERROR] Failed to send {call_name} tool response: {e}")
@@ -800,12 +888,14 @@ class LiveBridge:
         )
 
         try:
-            fn_response = types.FunctionResponse(
+            fn_kwargs = dict(
                 id=call_id,
                 name=call_name,
                 response={"output": str(result)},
-                scheduling=scheduling
             )
+            if not self._is_deep_thinking:
+                fn_kwargs["scheduling"] = scheduling
+            fn_response = types.FunctionResponse(**fn_kwargs)
             await session.send_tool_response(function_responses=[fn_response])
         except Exception as e:
             print(f"[TOOL RESPONSE ERROR] Failed to send tool response: {e}")

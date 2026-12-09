@@ -2,13 +2,13 @@
 
 > **Created by Shvan**
 
-Autonomous Windows desktop automation copilot powered by the **Google Gemini Live API** (`gemini-3.8-live` and `gemini-3.5-flash-lite`). Features a floating circular desktop companion avatar with real-time bidirectional voice, hardware-level Win32 actuation, background execution sub-agents, spatial editor awareness, and self-healing memory.
+Autonomous Windows desktop automation copilot powered by the **Google Gemini Live API** (`gemini-4-live` and `gemini-3.5-flash-lite`). Features a floating circular desktop companion avatar with real-time bidirectional voice, hardware-level Win32 actuation, background execution sub-agents, spatial editor awareness, and self-healing memory.
 
 ---
 
 ## ✨ Features
 
-- 🎙️ **Real-Time Bidirectional Voice**: Ultra-low latency voice interaction powered by Google Gemini 3.8 Live over persistent WebSockets.
+- 🎙️ **Real-Time Bidirectional Voice & Proactive Video**: Ultra-low latency voice interaction powered by Google Gemini 4 Live (`gemini-4-live`) over persistent WebSockets, with optional unprompted visual awareness.
 - 🤖 **Floating Desktop Companion**: Procedurally animated circular desktop widget with expressive eyes, blinks, glances, live speech sync, and single-click barge-in interruption.
 - ⚡ **Sub-Agent B (Headless Task Execution)**: Offloads heavy coding, terminal, and browser jobs to an asynchronous background worker without locking your voice conversation.
 - 🧠 **Continuous 3-Tier Memory**: Stanford Generative Agents inspired memory engine that remembers user preferences, learns from corrections, and consolidates sleep reflections.
@@ -44,6 +44,8 @@ Open `.env` in any text editor and paste your [Google Gemini API Key](https://ai
 GEMINI_API_KEY=your_gemini_api_key_here
 GHOST_VOICE=Puck
 GHOST_THINKING_LEVEL=off
+GHOST_PROACTIVE_VIDEO=true
+GHOST_LIVE_API_VERSION=v1beta
 ```
 
 ### 4. Launch Desktop Ghost

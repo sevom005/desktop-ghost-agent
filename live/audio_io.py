@@ -2,7 +2,7 @@
 Desktop Ghost Live Agent v2 — Audio I/O
 ========================================
 Handles all real-time audio input (microphone) and output (speakers) for the
-gemini-3.8-live WebSocket session.
+gemini-4-live WebSocket session.
 
 Design decisions (all verified against SDK and hardware):
   - Trap #1 / Quirk #8: Half-duplex mode. Mic is muted while speaker plays to

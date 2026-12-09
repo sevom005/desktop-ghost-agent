@@ -2,7 +2,7 @@
 Desktop Ghost Live Agent v2 — Floating Voice Widget (Cyber-Head Companion)
 ==========================================================================
 A movable, always-on-top interactive robot head for the real-time voice copilot.
-Powered by gemini-3.8-live over a persistent WebSocket.
+Powered by gemini-4-live over a persistent WebSocket.
 
 Features:
   - Cyber-Head Avatar: Sleek dark helmet dome with glossy visor and glowing capsule eyes.
@@ -1005,7 +1005,7 @@ class FloatingGhostWidget:
 
     # ── Session Management ───────────────────────────────────────────────────
     def start_session(self):
-        """Starts a live gemini-3.8-live session in a dedicated background thread."""
+        """Starts a live gemini-4-live session in a dedicated background thread."""
         if self.state in ("active", "connecting"):
             return
 
